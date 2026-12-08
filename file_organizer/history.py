@@ -84,6 +84,19 @@ def remove_empty_dirs(folder: Path, directories: set[Path]) -> None:
             directory = directory.parent
 
 
+def _inside(folder: Path, relative: str) -> Path:
+    """A path read from the history file, refused unless it stays inside the folder.
+
+    The history file travels with the folder, so a folder someone else shares may
+    bring a doctored one: undo must never move a file into or out of another place."""
+    path = folder / relative
+    root = folder.resolve()
+    resolved = path.resolve()
+    if resolved == root or not resolved.is_relative_to(root):
+        raise ValueError(f"The history file {HISTORY_FILE} points outside this folder, so undo is not possible")
+    return path
+
+
 def _relative(folder: Path, path: Path) -> str:
     return path.relative_to(folder).as_posix()
 
@@ -114,7 +127,7 @@ def undo_last(folder: Path) -> UndoResult:
     batch = batches[-1]
     pairs, missing = [], []
     for source, target in reversed(batch["moves"]):
-        current, original = folder / target, folder / source
+        current, original = _inside(folder, target), _inside(folder, source)
         if current.exists():
             pairs.append((current, original))
         else:

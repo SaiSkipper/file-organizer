@@ -153,3 +153,32 @@ def test_demo_folder_is_recreated_but_never_replaces_other_folders(tmp_path):
     (tmp_path / "mine").mkdir()
     with pytest.raises(FileExistsError):
         create_demo_folder(tmp_path / "mine")
+
+
+@pytest.mark.parametrize("escape", ["../outside.txt", "sub/../../outside.txt"])
+def test_undo_refuses_a_history_that_points_outside_the_folder(tmp_path, escape):
+    # The history file sits in the folder, so a shared folder can bring a doctored one.
+    folder = tmp_path / "shared"
+    folder.mkdir()
+    make_file(folder, "inside.txt")
+    outside = tmp_path / "outside.txt"
+    history_path(folder).write_text(json.dumps([{"time": "2026-12-01T10:00:00", "action": "organize",
+                                                 "moves": [[escape, "inside.txt"]]}]), encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        undo_last(folder)
+
+    assert (folder / "inside.txt").exists() and not outside.exists()
+
+
+def test_undo_refuses_an_absolute_path_in_the_history(tmp_path):
+    folder = tmp_path / "shared"
+    folder.mkdir()
+    victim = make_file(tmp_path, "victim.txt")
+    history_path(folder).write_text(json.dumps([{"time": "2026-12-01T10:00:00", "action": "organize",
+                                                 "moves": [["stolen.txt", victim.as_posix()]]}]), encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        undo_last(folder)
+
+    assert victim.exists() and not (folder / "stolen.txt").exists()

@@ -457,7 +457,7 @@ class App:
             return
         try:
             result = undo_last(self.folder)
-        except (OSError, LookupError) as error:
+        except (OSError, LookupError, ValueError) as error:
             messagebox.showerror("File Organizer", f"Could not undo:\n\n{error}")
             return
         self.refresh_all()
