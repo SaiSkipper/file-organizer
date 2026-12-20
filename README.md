@@ -139,3 +139,7 @@ The tests run on GitHub Actions on Linux and Windows with Python 3.10, 3.12 and 
 - Watch a folder and organize new files automatically
 - Drag and drop a folder onto the window
 - Preview images in the duplicate finder
+
+## License
+
+MIT, see [LICENSE](LICENSE).
