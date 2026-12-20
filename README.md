@@ -1,6 +1,6 @@
 # File Organizer
 
-![tests](https://img.shields.io/badge/tests-62%20passed-brightgreen)
+[![tests](https://github.com/SaiSkipper/file-organizer/actions/workflows/tests.yml/badge.svg)](https://github.com/SaiSkipper/file-organizer/actions/workflows/tests.yml)
 ![python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![dependencies](https://img.shields.io/badge/dependencies-none-lightgrey)
 
