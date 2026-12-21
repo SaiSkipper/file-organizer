@@ -17,6 +17,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[dev]"
+      - run: ruff check .
       - run: pytest -v
       - name: Create the demo folder
         run: python -c "from file_organizer.demo import create_demo_folder; print(create_demo_folder())"
