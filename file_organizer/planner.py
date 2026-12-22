@@ -6,14 +6,18 @@ to the user first and applied later by history.apply().
 
 from __future__ import annotations
 
+import re
+import stat
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from .categories import Rules
 
 HISTORY_FILE = ".file-organizer-history.json"
 SYSTEM_FILES = {"desktop.ini", "thumbs.db", ".ds_store"}
+DOWNLOADING = {".crdownload", ".part", ".partial", ".download", ".opdownload", ".aria2", ".tmp"}
+_HIDDEN_FLAGS = stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM
 STRATEGIES = {
     "type": "By file type",
     "date": "By month modified",
@@ -31,19 +35,38 @@ class Operation:
 
 
 def is_ignored(path: Path) -> bool:
-    """Hidden files, OS files and Office lock files (~$report.docx) are never touched."""
+    """Hidden files, OS files, Office lock files (~$report.docx) and unfinished downloads are never touched."""
     name = path.name.lower()
-    return name.startswith((".", "~$")) or name in SYSTEM_FILES
+    return name.startswith((".", "~$")) or name in SYSTEM_FILES or path.suffix.lower() in DOWNLOADING
+
+
+def is_hidden(path: Path) -> bool:
+    """Marked as hidden or as a system file in Windows. Always False elsewhere."""
+    try:
+        return bool(getattr(path.lstat(), "st_file_attributes", 0) & _HIDDEN_FLAGS)
+    except OSError:
+        return False
+
+
+def natural_key(path: Path) -> tuple[list[str | int], str]:
+    """Sorts like a file manager: photo.jpg, photo2.jpg, photo10.jpg."""
+    parts = re.split(r"(\d+)", path.stem.lower())
+    return [int(part) if index % 2 else part for index, part in enumerate(parts)], path.suffix.lower()
 
 
 def list_files(folder: Path) -> list[Path]:
-    """Files directly inside the folder, sorted by name. Sub-folders are left alone."""
-    files = (path for path in folder.iterdir() if path.is_file() and not is_ignored(path))
-    return sorted(files, key=lambda path: path.name.lower())
+    """Files directly inside the folder, sorted by name. Sub-folders and links are left alone."""
+    files = (path for path in folder.iterdir()
+             if path.is_file() and not path.is_symlink() and not is_ignored(path) and not is_hidden(path))
+    return sorted(files, key=natural_key)
 
 
 def modified(path: Path) -> datetime:
-    return datetime.fromtimestamp(path.stat().st_mtime)
+    seconds = path.stat().st_mtime
+    try:
+        return datetime.fromtimestamp(seconds)
+    except (OSError, OverflowError, ValueError):  # Windows refuses dates before 1970
+        return datetime(1970, 1, 1) + timedelta(seconds=max(-6e10, min(seconds, 2e11)))
 
 
 def free_name(name: str, used: set[str]) -> str:

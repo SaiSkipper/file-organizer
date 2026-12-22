@@ -7,11 +7,14 @@ from dataclasses import dataclass
 from fnmatch import fnmatch
 from pathlib import Path
 
+from .names import problem_with
 from .planner import Operation, free_name, list_files, modified
 
-INVALID_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 CASES = ("keep", "lower", "upper", "title")
 TEMPLATE_HELP = "{name} original name · {n} or {n:03} counter · {date:%Y-%m-%d} date modified · {ext} extension"
+
+
+_WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)*")  # "don't" is one word: str.title() makes it "Don'T"
 
 
 @dataclass(frozen=True)
@@ -26,6 +29,10 @@ class RenameOptions:
 
     def is_empty(self) -> bool:
         return not (self.find or self.template or self.case != "keep" or self.spaces)
+
+
+def shorten(text: str, width: int = 60) -> str:
+    return text if len(text) <= width else text[: width - 1] + "…"
 
 
 def compile_find(find: str) -> re.Pattern[str] | None:
@@ -46,7 +53,7 @@ def new_name(path: Path, index: int, options: RenameOptions, pattern: re.Pattern
             stem = options.template.format(
                 name=stem, n=options.start + index, date=modified(path), ext=extension.lstrip(".")
             )
-        except (KeyError, IndexError, AttributeError) as error:
+        except (KeyError, IndexError, AttributeError, TypeError) as error:
             raise ValueError(f"Unknown placeholder in template: {error}") from None
         except ValueError as error:
             raise ValueError(f"Invalid template: {error}") from None
@@ -62,7 +69,7 @@ def new_name(path: Path, index: int, options: RenameOptions, pattern: re.Pattern
     elif options.case == "upper":
         stem = stem.upper()
     elif options.case == "title":
-        stem = stem.title()
+        stem = _WORD.sub(lambda m: m[0][0].upper() + m[0][1:].lower(), stem)
     elif options.case != "keep":
         raise ValueError(f"case must be one of: {', '.join(CASES)}")
 
@@ -72,8 +79,8 @@ def new_name(path: Path, index: int, options: RenameOptions, pattern: re.Pattern
     stem = stem.strip().rstrip(".")
     if not stem:
         raise ValueError(f"{path.name} would end up with an empty name")
-    if INVALID_CHARS.search(stem):
-        raise ValueError(f'"{stem}" contains characters that are not allowed in file names')
+    if stem + extension != path.name and (problem := problem_with(stem + extension)):
+        raise ValueError(f'"{shorten(stem)}" {problem}')
     return stem + extension
 
 

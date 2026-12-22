@@ -304,8 +304,11 @@ class App:
         self.refresh_all()
 
     def refresh_all(self) -> None:
-        self.refresh_organize()
-        self.refresh_rename()
+        try:
+            self.refresh_organize()
+            self.refresh_rename()
+        except OSError as error:  # deleted, unplugged or not allowed
+            self.status.set(f"Could not read the folder: {error}")
         self._refresh_undo()
 
     def _refresh_undo(self) -> None:
@@ -384,24 +387,31 @@ class App:
         self.root.after(100, self._check_scan)
 
     def _scan_worker(self, folder: Path) -> None:
+        skipped: list[Path] = []
         try:
-            self._jobs.put(("ok", find_duplicates(folder)))
-        except OSError as error:
-            self._jobs.put(("error", error))
+            self._jobs.put((folder, find_duplicates(folder, skipped), len(skipped)))
+        except Exception as error:  # whatever it is, the window must stop waiting and say so
+            self._jobs.put((folder, error, 0))
 
     def _check_scan(self) -> None:
         try:
-            outcome, payload = self._jobs.get_nowait()
+            folder, payload, skipped = self._jobs.get_nowait()
         except queue.Empty:
             self.root.after(100, self._check_scan)
             return
         self.scan_button.configure(state="normal")
         self.root.config(cursor="")
-        if outcome == "error":
+        if folder != self.folder:  # another folder was opened during the scan
+            self.status.set("The scan was for another folder. Scan again for this one.")
+            return
+        if isinstance(payload, Exception):
             messagebox.showerror("File Organizer", f"Could not read some files:\n\n{payload}")
             return
         self.duplicate_groups = payload
         self._show_duplicates()
+        if skipped:
+            self.status.set(f"{duplicates_summary(payload)} · {skipped} files could not be compared "
+                            "(in use, no permission, or only online)")
 
     def _show_duplicates(self) -> None:
         assert self.folder is not None
@@ -433,7 +443,7 @@ class App:
             return False
         try:
             count = apply(self.folder, plan, action)
-        except OSError as error:
+        except (OSError, ValueError) as error:
             messagebox.showerror("File Organizer", f"Nothing was changed because of an error:\n\n{error}")
             self.refresh_all()
             return False

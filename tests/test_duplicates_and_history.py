@@ -1,8 +1,11 @@
 import json
+import os
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
+from file_organizer import duplicates
 from file_organizer.demo import MARKER, create_demo_folder
 from file_organizer.duplicates import DUPLICATES_FOLDER, find_duplicates, plan_duplicates
 from file_organizer.history import apply, history_path, load_history, move_all, undo_last
@@ -182,3 +185,93 @@ def test_undo_refuses_an_absolute_path_in_the_history(tmp_path):
         undo_last(folder)
 
     assert victim.exists() and not (folder / "stolen.txt").exists()
+
+
+@pytest.mark.parametrize("content", ["{oops", '{"a": 1}', '[{"time": 1}]', '[{"time": "", "action": "", "moves": [["a"]]}]'])
+def test_nothing_moves_when_the_history_is_damaged(tmp_path, content):
+    make_file(tmp_path, "a.jpg")
+    history_path(tmp_path).write_text(content, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="damaged"):
+        apply(tmp_path, plan_organize(tmp_path), "Organize")
+
+    assert names(tmp_path) == {"a.jpg"}
+
+
+def test_files_called_like_the_folders(tmp_path):
+    before = {"Images", "Other", "Documents", "a.jpg", "b.pdf"}
+    for name in before:
+        make_file(tmp_path, name, name)
+
+    apply(tmp_path, plan_organize(tmp_path), "Organize")
+    assert names(tmp_path) == {"Other/Images", "Other/Other", "Other/Documents", "Images/a.jpg", "Documents/b.pdf"}
+
+    assert undo_last(tmp_path).missing == []
+    assert {name: (tmp_path / name).read_text() for name in names(tmp_path)} == {name: name for name in before}
+
+
+def test_a_failed_move_leaves_no_folders_and_no_history(tmp_path, monkeypatch):
+    for name in ("a.jpg", "b.pdf", "c.mp3"):
+        make_file(tmp_path, name)
+    plan = plan_organize(tmp_path)
+    real = Path.rename
+
+    def rename(self, target):
+        if self.name == "c.mp3":
+            raise PermissionError("in use")
+        return real(self, target)
+
+    monkeypatch.setattr(Path, "rename", rename)
+    with pytest.raises(PermissionError):
+        apply(tmp_path, plan, "Organize")
+
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["a.jpg", "b.pdf", "c.mp3"]
+
+
+def test_an_action_cut_short_can_be_undone(tmp_path, monkeypatch):
+    before = {f"{n}.jpg" for n in range(6)}
+    for name in before:
+        make_file(tmp_path, name)
+    plan = plan_organize(tmp_path)
+    real, moves = Path.rename, []
+
+    def rename(self, target):
+        if len(moves) == 3:
+            raise KeyboardInterrupt  # not an OSError, so nothing is put back: like the program being killed
+        moves.append(target)
+        return real(self, target)
+
+    monkeypatch.setattr(Path, "rename", rename)
+    with pytest.raises(KeyboardInterrupt):
+        apply(tmp_path, plan, "Organize")
+    monkeypatch.undo()
+    assert names(tmp_path) != before
+
+    result = undo_last(tmp_path)
+
+    assert names(tmp_path) == before
+    assert (result.restored, result.missing) == (3, [])
+
+
+def test_a_file_that_cannot_be_read_does_not_stop_the_search(tmp_path, monkeypatch):
+    for name in ("a", "b", "locked"):
+        make_file(tmp_path, name, "same")
+    real = duplicates.file_hash
+
+    def file_hash(path):
+        if path.name == "locked":
+            raise PermissionError("in use")
+        return real(path)
+
+    monkeypatch.setattr(duplicates, "file_hash", file_hash)
+    skipped = []
+    [group] = find_duplicates(tmp_path, skipped)
+
+    assert {p.name for p in group.files} == {"a", "b"}
+    assert [p.name for p in skipped] == ["locked"]
+
+
+def test_two_names_of_one_file_are_not_duplicates(tmp_path):
+    make_file(tmp_path, "a.jpg", "data")
+    os.link(tmp_path / "a.jpg", tmp_path / "b.jpg")
+    assert find_duplicates(tmp_path) == []

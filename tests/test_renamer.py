@@ -2,7 +2,7 @@ from datetime import datetime
 
 import pytest
 
-from file_organizer.renamer import RenameOptions, plan_rename
+from file_organizer.renamer import RenameOptions, new_name, plan_rename
 
 from .conftest import make_file
 
@@ -97,3 +97,22 @@ def test_is_empty():
     assert RenameOptions().is_empty()
     assert not RenameOptions(case="lower").is_empty()
     assert RenameOptions(only="*.jpg", start=5).is_empty()
+
+
+def test_title_case_keeps_an_apostrophe_word_together(tmp_path):
+    path = make_file(tmp_path, "don't stop the 3rd ALBUM.txt")
+    assert new_name(path, 0, RenameOptions(case="title")) == "Don't Stop The 3rd Album.txt"
+
+
+@pytest.mark.parametrize(("template", "message"), [
+    ("CON", "reserved by Windows"), ("y" * 300, "too long"), ("{n[0]}", "Unknown placeholder"),
+])
+def test_names_that_would_fail_later_are_refused_now(tmp_path, template, message):
+    path = make_file(tmp_path, "a.txt")
+    with pytest.raises(ValueError, match=message):
+        new_name(path, 0, RenameOptions(template=template))
+
+
+def test_a_long_name_that_stays_does_not_block_the_others(tmp_path):
+    path = tmp_path / ("x" * 250 + ".txt")  # not created: Windows may refuse such a long path
+    assert new_name(path, 0, RenameOptions(find="abc", replace="d")) == path.name

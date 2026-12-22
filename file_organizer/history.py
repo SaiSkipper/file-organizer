@@ -7,6 +7,7 @@ after the program is closed.
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -32,15 +33,32 @@ def load_history(folder: Path) -> list[dict]:
     if not path.exists():
         return []
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
-        raise ValueError(f"The history file {path.name} is damaged, so undo is not possible") from None
+        batches = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        batches = None
+    if not _is_history(batches):
+        raise ValueError(f"The history file {path.name} is damaged, so undo is not possible. "
+                         "Delete it to start a new one")
+    return batches
+
+
+def _is_history(batches: object) -> bool:
+    return isinstance(batches, list) and all(
+        isinstance(batch, dict) and isinstance(batch.get("time"), str) and isinstance(batch.get("action"), str)
+        and isinstance(batch.get("moves"), list)
+        and all(isinstance(move, list) and len(move) == 2 and all(isinstance(name, str) for name in move)
+                for move in batch["moves"])
+        for batch in batches
+    )
 
 
 def _save_history(folder: Path, batches: list[dict]) -> None:
     path = history_path(folder)
     if batches:
-        path.write_text(json.dumps(batches, indent=2, ensure_ascii=False), encoding="utf-8")
+        # Written beside the old one and swapped in, so a crash or a full disk cannot leave half a file.
+        new = path.with_name(path.name + ".new")
+        new.write_text(json.dumps(batches, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(new, path)
     elif path.exists():
         path.unlink()
 
@@ -48,30 +66,61 @@ def _save_history(folder: Path, batches: list[dict]) -> None:
 def move_all(pairs: list[tuple[Path, Path]]) -> None:
     """Move every (source, target) pair, all or nothing.
 
-    Files are first moved to temporary names, then to their targets. This makes
-    swaps (a -> b, b -> a) and case-only renames (photo.jpg -> Photo.jpg) work, and
-    lets everything be put back if one move fails.
+    A file goes straight to its target, unless its place is needed first: a swap (a -> b, b -> a), a
+    case-only rename (photo.jpg -> Photo.jpg), or a file called "Images" beside a new folder "Images".
+    Those step aside under a temporary name. If one move fails, everything is put back.
     """
-    state: list[list[Path]] = []  # [original, current location, target]
+    needed = {_key(place) for _, target in pairs for place in (target, *target.parents)}
+    moved: list[tuple[Path, Path]] = []  # (from, to), in the order they happened
+    created: list[Path] = []
+
+    def move(source: Path, target: Path) -> None:
+        source.rename(target)
+        moved.append((source, target))
+
+    def finish(source: Path, target: Path) -> None:
+        if target.exists():
+            raise FileExistsError(f"{target.name} already exists in {target.parent}")
+        missing = [d for d in (target.parent, *target.parent.parents) if not d.exists()]
+        for directory in reversed(missing):
+            directory.mkdir()
+            created.append(directory)
+        move(source, target)
+
     try:
+        direct, aside = [], []
         for source, target in pairs:
-            temporary = source.with_name(f".~fo-{uuid.uuid4().hex[:8]}-{source.name}")
-            source.rename(temporary)
-            state.append([source, temporary, target])
-        for item in state:
-            _, current, target = item
-            if target.exists():
-                raise FileExistsError(f"{target.name} already exists in {target.parent}")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            current.rename(target)
-            item[1] = target
+            in_the_way = target.is_dir()  # undo: the file "Images" comes back once the folder is empty
+            if in_the_way or _key(source) in needed:
+                temporary = (target if in_the_way else source).with_name(
+                    f".~fo-{uuid.uuid4().hex[:8]}-{source.name[-200:]}")
+                move(source, temporary)
+                aside.append((temporary, target))
+            else:
+                direct.append((source, target))
+        for source, target in direct:
+            finish(source, target)
+        for source, target in aside:
+            if target.is_dir() and not any(target.iterdir()):
+                target.rmdir()
+            finish(source, target)
     except OSError:
-        for original, current, _ in reversed(state):
+        for source, target in reversed(moved):
             try:
-                current.rename(original)
+                source.parent.mkdir(parents=True, exist_ok=True)
+                target.rename(source)
+            except OSError:
+                pass
+        for directory in reversed(created):
+            try:
+                directory.rmdir()
             except OSError:
                 pass
         raise
+
+
+def _key(path: Path) -> str:
+    return str(path).lower()  # Windows and macOS ignore case in file names
 
 
 def remove_empty_dirs(folder: Path, directories: set[Path]) -> None:
@@ -106,15 +155,20 @@ def apply(folder: Path, operations: list[Operation], action: str) -> int:
     if not operations:
         return 0
     pairs = [(op.source, op.target) for op in operations]
-    move_all(pairs)
 
-    batches = load_history(folder)
-    batches.append({
+    # The history is written first: nothing moves unless it can be undone, even after a power cut half-way.
+    before = load_history(folder)
+    batches = [*before, {
         "time": datetime.now().isoformat(timespec="seconds"),
         "action": action,
         "moves": [[_relative(folder, s), _relative(folder, t)] for s, t in pairs],
-    })
+    }]
     _save_history(folder, batches)
+    try:
+        move_all(pairs)
+    except OSError:
+        _save_history(folder, before)
+        raise
     return len(pairs)
 
 
@@ -128,9 +182,9 @@ def undo_last(folder: Path) -> UndoResult:
     pairs, missing = [], []
     for source, target in reversed(batch["moves"]):
         current, original = _inside(folder, target), _inside(folder, source)
-        if current.exists():
+        if current.is_file():
             pairs.append((current, original))
-        else:
+        elif not original.is_file():  # already in its place when the action was cut short
             missing.append(target)  # moved or deleted by someone since
 
     move_all(pairs)

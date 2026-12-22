@@ -90,7 +90,13 @@ def cmd_rename(folder: Path, args: argparse.Namespace) -> int:
 
 
 def cmd_duplicates(folder: Path, args: argparse.Namespace) -> int:
-    groups = find_duplicates(folder)
+    skipped: list[Path] = []
+    groups = find_duplicates(folder, skipped)
+    if skipped:
+        print(f"{len(skipped)} file(s) could not be compared (in use, no permission, or only online):")
+        for path in skipped[:10]:
+            print(f"  {path.relative_to(folder).as_posix()}")
+        print()
     if not groups:
         print("No duplicate files found.")
         return EXIT_OK

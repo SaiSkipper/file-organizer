@@ -1,4 +1,7 @@
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -85,3 +88,48 @@ def test_unknown_strategy(messy):
 
 def test_empty_folder(tmp_path):
     assert plan_organize(tmp_path) == []
+
+
+def test_rules_add_to_a_folder_that_exists(tmp_path):
+    rules_file = tmp_path / "rules.json"
+    rules_file.write_text('{"images": [".fig"], "Work/Invoices": [".pdf"]}', encoding="utf-8-sig")  # with a BOM
+
+    rules = Rules.from_json(rules_file)
+
+    assert rules.category_for(Path("a.fig")) == rules.category_for(Path("a.jpg")) == "Images"
+    assert rules.category_for(Path("a.pdf")) == "Work/Invoices"
+
+
+@pytest.mark.parametrize("name", ["../out", "a/../../b", "C:/x", "/etc", "a:b", "CON", "x" * 300])
+def test_rules_cannot_send_files_elsewhere(tmp_path, name):
+    rules_file = tmp_path / "rules.json"
+    rules_file.write_text(json.dumps({name: [".psd"]}), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="folder name"):
+        Rules.from_json(rules_file)
+
+
+def test_unfinished_downloads_are_left_alone(tmp_path):
+    for name in ("movie.mp4.crdownload", "song.mp3.part", "a.jpg"):
+        make_file(tmp_path, name)
+    assert [p.name for p in list_files(tmp_path)] == ["a.jpg"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the hidden attribute exists only on Windows")
+def test_files_marked_hidden_in_windows_are_left_alone(tmp_path):
+    make_file(tmp_path, "secret.jpg")
+    subprocess.run(["attrib", "+h", str(tmp_path / "secret.jpg")], check=True)
+    assert list_files(tmp_path) == []
+
+
+def test_numbers_in_names_sort_as_numbers(tmp_path):
+    for name in ("photo10.jpg", "photo2.jpg", "1.jpg", "photo1.jpg", "photo.jpg"):
+        make_file(tmp_path, name)
+    assert [p.name for p in list_files(tmp_path)] == ["1.jpg", "photo.jpg", "photo1.jpg", "photo2.jpg", "photo10.jpg"]
+
+
+def test_a_date_before_1970(tmp_path):
+    path = make_file(tmp_path, "old.jpg")
+    os.utime(path, (-86_400 * 400, -86_400 * 400))
+    [op] = plan_organize(tmp_path, "type-date")
+    assert op.reason == "Images/1968"

@@ -83,7 +83,8 @@ Add `--yes` to skip the confirmation (useful in scripts) and `--help` after any 
 
 ### Custom categories
 
-Pass a JSON file with `--rules` to add folders or move extensions between them:
+Pass a JSON file with `--rules` to add folders or move extensions between them. Extensions given for a folder that
+exists already are added to it, and `"Work/Invoices"` makes a folder in a folder:
 
 ```json
 {
@@ -96,7 +97,8 @@ Pass a JSON file with `--rules` to add folders or move extensions between them:
 
 ```text
 file_organizer/
-├── categories.py  # extension -> folder rules, optional JSON overrides
+├── categories.py  # extension -> folder rules, optional JSON additions
+├── names.py       # which file and folder names are allowed
 ├── planner.py     # builds the list of moves for "organize" (changes nothing on disk)
 ├── renamer.py     # regex / template / case rules for "rename" (changes nothing on disk)
 ├── duplicates.py  # groups files by size, then by SHA-256 hash
@@ -111,18 +113,21 @@ Some design decisions worth pointing out:
 - **Plan, then apply.** `planner`, `renamer` and `duplicates` only *describe* what should happen as a list of
   `Operation(source, target)`. The same plan is shown in the preview, applied by `history.apply()` and stored
   for undo, so the preview is always exactly what happens.
-- **All or nothing.** Files are first moved to temporary names and then to their targets. If any move fails,
-  everything already moved is put back. This also makes swaps (`a → b`, `b → a`) and case-only renames
+- **All or nothing.** If any move fails, everything already moved is put back. Files whose place is needed first step
+  aside under a temporary name, which makes swaps (`a → b`, `b → a`) and case-only renames
   (`photo.jpg → Photo.jpg` on Windows) work.
 - **Never overwrite.** When a name is taken, ` (2)`, ` (3)`… is added. Names are compared case-insensitively,
   like Windows and macOS do.
 - **Persistent undo.** Each action is saved to a small hidden JSON file in the folder
-  (`.file-organizer-history.json`), so undo works after restarting the app. Empty folders created by an action
+  (`.file-organizer-history.json`) before the first file moves, so undo works after restarting the app and even
+  when an action was cut short. Empty folders created by an action
   are removed again when it is undone.
 - **Fast duplicate search.** Only files of the same size can be identical, so most files are never read.
   Files with matching sizes are compared by SHA-256 hash, read in 1 MB chunks so large videos don't fill memory.
   The scan runs in a background thread to keep the window responsive.
-- Hidden files, `desktop.ini`, `Thumbs.db` and Office lock files (`~$report.docx`) are never touched,
+  OneDrive files that are only online are skipped instead of downloaded, and so are files another program locks.
+- Hidden files, `desktop.ini`, `Thumbs.db`, Office lock files (`~$report.docx`) and unfinished downloads
+  (`.crdownload`, `.part`) are never touched,
   and existing sub-folders are left as they are.
 
 ## Running the tests
