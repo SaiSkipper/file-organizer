@@ -137,7 +137,7 @@ pip install -e ".[dev]"
 pytest
 ```
 
-The tests run on GitHub Actions on Linux and Windows with Python 3.10, 3.12 and 3.13.
+The tests run on GitHub Actions on Linux and Windows with Python 3.10, 3.12, 3.13 and 3.14.
 
 ## Ideas for later
 
