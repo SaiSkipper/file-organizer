@@ -101,13 +101,18 @@ def destination(path: Path, strategy: str, rules: Rules) -> Path:
 
 def plan_organize(folder: Path, strategy: str = "type", rules: Rules | None = None) -> list[Operation]:
     rules = rules or Rules()
-    used: dict[Path, set[str]] = {}
-    plan = []
-    for path in list_files(folder):
-        subfolder = destination(path, strategy, rules)
-        target_dir = folder / subfolder
-        taken = used.setdefault(target_dir, names_in(target_dir))
-        name = free_name(path.name, taken)
-        taken.add(name.lower())
-        plan.append(Operation(path, target_dir / name, subfolder.as_posix()))
-    return plan
+    files = [(path, destination(path, strategy, rules)) for path in list_files(folder)]
+    used = {subfolder: names_in(folder / subfolder) for _, subfolder in files}
+
+    # Files whose own name is free keep it. Only then do the others get a number, so that "photo.jpg"
+    # does not take the name of a "photo (2).jpg" that is moving to the same folder.
+    names: dict[Path, str] = {}
+    for path, subfolder in files:
+        if path.name.lower() not in used[subfolder]:
+            names[path] = path.name
+            used[subfolder].add(path.name.lower())
+    for path, subfolder in files:
+        if path not in names:
+            names[path] = free_name(path.name, used[subfolder])
+            used[subfolder].add(names[path].lower())
+    return [Operation(path, folder / subfolder / names[path], subfolder.as_posix()) for path, subfolder in files]
