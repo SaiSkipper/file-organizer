@@ -132,3 +132,22 @@ def test_window_preview_and_apply(messy, monkeypatch):
         assert "photo.jpg" in names(messy)
     finally:
         root.destroy()
+
+
+def test_an_unexpected_error_is_shown_once(monkeypatch):
+    import types
+
+    from file_organizer import gui as module
+
+    shown = []
+    window = types.SimpleNamespace()
+    module.show_errors(window)
+    error = ValueError("odd file")
+
+    def showerror(title, text):
+        shown.append(text)
+        window.report_callback_exception(ValueError, error, None)  # it repeats while the message is open
+
+    monkeypatch.setattr(module.messagebox, "showerror", showerror)
+    window.report_callback_exception(ValueError, error, None)
+    assert len(shown) == 1 and "ValueError: odd file" in shown[0]

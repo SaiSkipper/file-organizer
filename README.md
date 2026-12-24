@@ -21,6 +21,14 @@ Nothing is ever deleted or overwritten, and every change is shown as a preview f
 
 Pure Python (standard library only, the window uses Tkinter), so it runs anywhere Python 3.10+ is installed.
 
+## Download for Windows
+
+**[Download FileOrganizer-windows.zip](https://github.com/SaiSkipper/file-organizer/releases/latest/download/FileOrganizer-windows.zip)**,
+extract it and start `FileOrganizer.exe`. Python is not needed.
+
+The program is built from this code by [GitHub Actions](.github/workflows/release.yml), but it is not signed with a
+paid certificate. Windows may warn about it, and Smart App Control refuses to start it. If so, use Python as below.
+
 ## Installation
 
 ```bash

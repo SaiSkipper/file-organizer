@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "file-organizer"
-version = "1.0.0"
+version = "1.1.0"
 description = "Desktop app and CLI that tidies up messy folders: sort files, rename in bulk, find duplicates, with undo."
 readme = "README.md"
 requires-python = ">=3.10"
